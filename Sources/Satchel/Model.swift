@@ -128,6 +128,9 @@ struct BackupJob {
     var sizes: [String: Int64] = [:]
     /// Home and lock screen pictures, kept on disk so backups show them when the device is away.
     var wallpapers: [String: NSImage] = [:]
+    /// How the last scheduled backup went, when it didn’t work.
+    var scheduleNote = ""
+    @ObservationIgnored var attempts: [String: BackupSchedule.Attempts] = [:]
     @ObservationIgnored private var samples: [Backup] = []
     @ObservationIgnored private var autoTried: Set<String> = []
 
@@ -283,9 +286,15 @@ struct BackupJob {
         }
     }
 
-    func backUp(_ udid: String, full: Bool) {
+    func backUp(_ udid: String, full: Bool, scheduled: Bool = false) {
         let folder = backupFolder, keep = UserDefaults.standard.bool(forKey: "snapshots")
-        run("Backing up", udid, .backup(full: full), folder) { [weak self] in
+        let parts = folder.pathComponents
+        if parts.count > 2, parts[1] == "Volumes", !FileManager.default.fileExists(atPath: "/Volumes/" + parts[2]) {
+            let why = "The backup disk “\(parts[2])” isn’t connected."
+            if scheduled { scheduleNote = why; Notice.post("Scheduled backup didn’t run", why) } else { error = why }
+            return
+        }
+        run("Backing up", udid, .backup(full: full), folder, scheduled: scheduled) { [weak self] in
             // Taken afterwards, so every finished backup stays available as it was.
             if keep { do { try await offMain { try BackupLibrary.snapshot(udid: udid, in: folder) } } catch { self?.error = error.localizedDescription } }
             self?.sizes = [:]; self?.sessions = self?.sessions.filter { !$0.key.hasSuffix("/" + udid) } ?? [:]
@@ -327,7 +336,7 @@ struct BackupJob {
         run("Changing encryption", udid, job, backupFolder) { [weak self] in await self?.reloadInfo(udid); return "" }
     }
 
-    private func run(_ title: String, _ udid: String, _ job: BackupTool.Job, _ folder: URL, then: @escaping @MainActor () async -> String) {
+    private func run(_ title: String, _ udid: String, _ job: BackupTool.Job, _ folder: URL, scheduled: Bool = false, then: @escaping @MainActor () async -> String) {
         guard jobs[udid] == nil, let ref = refs.first(where: { $0.udid == udid }) else { return }
         guard ref != SampleDevice.ref else { error = "This is a sample device. Connect an iPhone or iPad to use this."; return }
         let tool = BackupTool()
@@ -341,14 +350,26 @@ struct BackupJob {
                     Task { @MainActor in
                         switch event {
                         case .percent(let p): if self.jobs[udid]?.percent == 0 { self.jobs[udid]?.started = .now }; self.jobs[udid]?.percent = p; self.jobs[udid]?.phase = .working
-                        case .needsPasscode: self.jobs[udid]?.phase = .passcode
+                        case .needsPasscode:
+                            guard self.jobs[udid]?.phase != .passcode else { break }
+                            self.jobs[udid]?.phase = .passcode
+                            Notice.post("Enter the passcode on \(self.infos[udid]?.name ?? "the device")", "iOS needs it to start.")
+                            if scheduled {
+                                try? await Task.sleep(for: .seconds(600))
+                                if let j = self.jobs[udid], j.tool === tool, j.phase == .passcode { self.scheduleNote = "The last backup waited for the passcode"; Task.detached { tool.cancel() } }
+                            }
                         case .status: break
                         }
                     }
                 } }
                 let note = await then()
+                if scheduled { self.scheduleNote = "" }
                 Notice.post("\(title) finished", [self.infos[udid]?.name ?? "", note].filter { !$0.isEmpty }.joined(separator: ". "))
-            } catch is CancellationError {} catch { self.error = error.localizedDescription; Notice.post("\(title) stopped", error.localizedDescription) }
+            } catch is CancellationError {} catch {
+                // Nobody may be at the Mac for a scheduled backup, so it doesn’t leave an alert in the way.
+                if scheduled { self.scheduleNote = "The last scheduled backup failed" } else { self.error = error.localizedDescription }
+                Notice.post("\(title) stopped", error.localizedDescription)
+            }
             jobs[udid] = nil
             ProcessInfo.processInfo.endActivity(awake)
         }

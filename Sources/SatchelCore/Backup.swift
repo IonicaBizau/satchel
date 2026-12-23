@@ -107,8 +107,10 @@ public final class BackupReader: @unchecked Sendable {
     let work: URL
     private let lock = NSLock()
     let indexLock = NSLock()
-    /// Dropped by the system when memory is short.
-    let indexes = NSCache<NSString, MessageIndex>()
+    /// Held firmly while someone is searching: a cache the system may empty would be rebuilt on every keystroke when memory is short.
+    var indexes: [String: MessageIndex] = [:]
+    private var searches = 0
+    static let indexLife: TimeInterval = 120
     private var openDatabases: [String: Database] = [:]
 
     public static let workRoot = FileManager.default.temporaryDirectory.appending(path: "Satchel-\(getpid())")
@@ -143,6 +145,17 @@ public final class BackupReader: @unchecked Sendable {
     }
 
     deinit { try? FileManager.default.removeItem(at: work) }
+
+    /// Lets the indexes go once nobody has searched for a while. Call with `indexLock` held.
+    func keepIndexes() {
+        searches += 1
+        let mine = searches
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.indexLife) { [weak self] in
+            guard let self else { return }
+            indexLock.lock(); defer { indexLock.unlock() }
+            if searches == mine { indexes = [:] }
+        }
+    }
 
     /// Removes decrypted leftovers from earlier runs that didn't exit cleanly.
     public static func purgeStaleWork() {
@@ -207,7 +220,9 @@ public final class BackupReader: @unchecked Sendable {
     public func search(_ text: String, limit: Int = 500) -> [BackupFile] {
         // Ignores accents like the other searches. Plain names, nearly all of them, skip the slower folding.
         let escaped = MessageIndex.fold(text).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
-        return (try? manifest.rows(Self.select + " WHERE flags = 1 AND CASE WHEN relativePath GLOB '*[^ -~]*' THEN folded(relativePath) ELSE relativePath END LIKE ? ESCAPE '\\' LIMIT ?", ["%\(escaped)%", limit], Self.file)) ?? []
+        // Names are matched on the path index alone; reading every record from the table would be many times more data.
+        let match = "SELECT rowid FROM Files WHERE CASE WHEN relativePath GLOB '*[^ -~]*' THEN folded(relativePath) ELSE relativePath END LIKE ? ESCAPE '\\'"
+        return (try? manifest.rows(Self.select + " WHERE +flags = 1 AND rowid IN (\(match)) LIMIT ?", ["%\(escaped)%", limit], Self.file)) ?? []
     }
 
     /// Every file, for whole-backup analysis.

@@ -168,6 +168,25 @@ let groups: [(String, () throws -> Void)] = [
         }
         check(!Indicators.host("notevil.test", matches: "evil.test") && Indicators.host("a.evil.test", matches: "evil.test"), "domains match on label borders")
     }),
+    ("schedule", {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Europe/Bucharest")!
+        func at(_ s: String) -> Date { let f = DateFormatter(); f.calendar = cal; f.timeZone = cal.timeZone; f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"; return f.date(from: s)! }
+        var s = BackupSchedule(kind: .daily, minutes: 20 * 60, weekday: 1, since: at("2026-12-20 12:00"))
+        func due(_ now: String, _ last: String? = nil, _ a: BackupSchedule.Attempts? = nil) -> Date? { s.due(at(now), lastBackup: last.map(at), attempts: a, calendar: cal) }
+        check(due("2026-12-20 13:00") == nil, "switching it on doesn't start a backup")
+        check(due("2026-12-20 19:59") == nil && due("2026-12-20 20:00") == at("2026-12-20 20:00"), "starts on time")
+        check(due("2026-12-21 09:00") == at("2026-12-20 20:00"), "a missed time is made up for")
+        check(due("2026-12-21 09:00", "2026-12-20 20:04") == nil && due("2026-12-21 20:00", "2026-12-20 20:04") != nil, "once per slot")
+        let slot = at("2026-12-20 20:00")
+        check(due("2026-12-20 20:30", nil, .init(slot: slot, count: 1, last: slot)) == nil && due("2026-12-20 21:01", nil, .init(slot: slot, count: 1, last: slot)) != nil, "waits an hour before trying again")
+        check(due("2026-12-20 23:30", nil, .init(slot: slot, count: 3, last: slot)) == nil && due("2026-12-21 20:00", nil, .init(slot: slot, count: 3, last: slot)) != nil, "gives up until the next slot")
+        s.kind = .weekly; s.weekday = 4
+        check(s.next(after: at("2026-12-23 20:01"), calendar: cal) == at("2026-12-30 20:00") && s.next(after: at("2026-12-23 10:00"), calendar: cal) == at("2026-12-23 20:00"), "weekly on Wednesday")
+        s.kind = .daily; s.minutes = 3 * 60 + 30; s.since = at("2027-03-01 00:00")
+        check(due("2027-03-28 12:00", "2027-03-27 03:35").map { cal.isDate($0, inSameDayAs: at("2027-03-28 12:00")) } == true, "a time skipped by the clock change still counts")
+        s.kind = .off
+        check(due("2026-12-21 20:00") == nil && s.next(after: .now) == nil, "off means off")
+    }),
     ("search", {
         let r = try BackupReader(Backup(url: try SampleBackup.create(in: tmp))!)
         let all = try r.manifest.rows("SELECT relativePath FROM Files WHERE flags = 1") { $0.text(0) }
@@ -190,6 +209,19 @@ let groups: [(String, () throws -> Void)] = [
     // Needs the internet, so it only runs by name.
     ("lists", { let l = try blocking { try await Indicators.download() }; print("  \(l.count) indicators, \(l.sources.count) lists"); check(l.count > 1500 && l.sources.count > 5, "public lists") }),
     ("speed", {
+        do {
+            // As many files as a well-used phone; they don't exist, so the check's slow path is measured too.
+            let u = try SampleBackup.create(in: tmp.appending(path: "many")), db = try Database(url: u.appending(path: "Manifest.db"), writable: true)
+            let blob = try db.rows("SELECT file FROM Files WHERE flags = 1 LIMIT 1") { $0.data(0) }[0]
+            try db.run("BEGIN")
+            for i in 0..<300_000 { try db.run("INSERT INTO Files (fileID, domain, relativePath, flags, file) VALUES (?, 'AppDomain-many', ?, 1, ?)", [String(format: "%040x", i), "Documents/folder \(i % 900)/\(i % 50 == 0 ? "Fi\u{219}ier" : "file") \(i).dat", blob]) }
+            try db.run("COMMIT")
+            let r = try BackupReader(Backup(url: u)!)
+            _ = timed("search 300k file names", limit: 1500) { r.search("fisier 29995") }
+            check(r.search("fisier 299950").count == 1, "accented file name found")
+            let c = try timed("check 300k files", limit: 15000) { try r.check() }
+            check(c.problemCount == 300_000 && c.problems.count == 300, "missing files counted: \(c.problemCount)")
+        }
         let backup = Backup(url: try SampleBackup.create(in: tmp, messageCount: 100_000))!
         let r = try timed("open backup", limit: 100) { try BackupReader(backup) }
         let book = ContactBook(r.contacts())

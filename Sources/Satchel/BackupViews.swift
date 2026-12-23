@@ -118,7 +118,7 @@ struct BackupOverview: View {
                 ForEach(BackupSection.data.filter { $0 != .business || session.counts[.business] ?? 0 > 0 }) { s in Category(section: s, count: session.counts[s]) { model.place = .backup(b.id, s) } }
             }
             SectionTitle("Tools")
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(BackupSection.tools) { s in Category(section: s, count: nil, note: s == .check ? model.check(b)?.summary ?? "Is it complete and readable?" : ["Largest Files": "See what takes up space", "Compare": "See what changed", "Spyware Check": "Look for known traces"][s.rawValue]) { model.place = .backup(b.id, s) } }
             }
             SectionTitle("Details")

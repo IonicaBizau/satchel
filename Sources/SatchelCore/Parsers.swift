@@ -296,14 +296,15 @@ extension BackupReader {
     /// Searches every conversation. Decoding is needed because modern messages aren't stored as plain text.
     public func searchMessages(_ needle: String, in conversations: [Conversation], book: ContactBook, limit: Int = 300) -> [(Conversation, Message)] {
         guard !conversations.isEmpty else { return [] }
-        let key = conversations.map { "\($0.id)" }.joined(separator: ",") as NSString
+        let key = conversations.map { "\($0.id)" }.joined(separator: ",")
         // One caller builds the index while others wait for it, instead of each reading every message.
         indexLock.lock(); defer { indexLock.unlock() }
-        let index = indexes.object(forKey: key) ?? {
+        let index = indexes[key] ?? {
             let new = MessageIndex(conversations.flatMap { c in messages(c, book: book).map { (c, $0) } })
-            indexes.setObject(new, forKey: key)
+            indexes[key] = new
             return new
         }()
+        keepIndexes()
         return index.search(needle, limit: limit)
     }
 

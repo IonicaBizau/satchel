@@ -18,7 +18,7 @@ Xcode isn't needed; the Command Line Tools are enough. `@Local` in the code is S
 
 ![WhatsApp chats in a backup, sample data](docs/whatsapp.png)
 
-- Full, incremental, encrypted and Wi-Fi backups; snapshots; restore, also to another device; single-app restore (experimental)
+- Full, incremental, encrypted and Wi-Fi backups; snapshots; daily or weekly schedule from the menu bar; restore, also to another device; single-app restore (experimental)
 - Messages and WhatsApp: photos, voice messages, documents, starred, statistics, search, go to date, export with media
 - Photos (HEIC to JPEG on export), contacts, calls, voicemail, voice memos, notes, Safari, calendar, files
 - One search over a whole backup, ignoring accents

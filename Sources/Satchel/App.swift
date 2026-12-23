@@ -2,21 +2,51 @@ import SwiftUI
 import SatchelCore
 import SatchelDevice
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Shared, because devices are watched and backups run without a window too.
+    static let model = AppModel()
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        Task { await Self.model.start() }
+        guard !Launch.isCapturing else { return }
+        Task { await Self.model.watchSchedule() }
+        // Opened by macOS at login: stay out of the way.
+        let e = NSAppleEventManager.shared().currentAppleEvent
+        if e?.eventID == kAEOpenApplication, e?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem, BackupSchedule.keepsRunning {
+            DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.contains("main") == true }.forEach { $0.close() } }
+        }
+    }
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        let jobs = Self.model.jobs
+        guard !jobs.isEmpty else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = "\(jobs.values.first!.title) isn’t finished"
+        a.informativeText = "Quitting stops it. A stopped backup continues where it left off next time; a stopped restore can leave the device incomplete."
+        a.addButton(withTitle: "Keep Running"); a.addButton(withTitle: "Quit Anyway")
+        NSApp.activate()
+        guard a.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        // The device is told to stop first, which needs a moment.
+        for j in jobs.values { j.tool.cancel() }
+        Task { for _ in 0..<50 where !Self.model.jobs.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }; NSApp.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
     func applicationWillTerminate(_ n: Notification) { try? FileManager.default.removeItem(at: BackupReader.workRoot) }
-    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool {
+        !BackupSchedule.keepsRunning && Self.model.jobs.isEmpty && !Self.model.transfers.contains { if case .running = $0.state { true } else { false } }
+    }
 }
 
 @main struct SatchelApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @Local private var model = AppModel()
+    private let model = AppDelegate.model
+    @AppStorage("scheduleKind") private var schedule = BackupSchedule.Kind.off
+    @AppStorage("autoBackup") private var auto = false
 
-    init() { UserDefaults.standard.register(defaults: ["snapshots": true, "autoBackupDays": 1]) }
+    init() { UserDefaults.standard.register(defaults: ["snapshots": true, "autoBackupDays": 1, "scheduleMinutes": 1200, "scheduleWeekday": 1]) }
 
     var body: some Scene {
         Window("Satchel", id: "main") {
             RootView().environment(model).tint(Theme.accent).frame(minWidth: 900, minHeight: 580)
-                .task { await model.start() }
                 .task { await Launch.run(model) }
         }
         .defaultSize(width: 1180, height: 780)
@@ -28,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Button("Refresh Backups") { Task { await model.refreshBackups() } }.keyboardShortcut("r")
             }
         }
+        MenuBarExtra("Satchel", systemImage: model.jobs.isEmpty ? "archivebox" : "archivebox.fill", isInserted: .init(get: { !Launch.isCapturing && (schedule != .off || auto) }, set: { _ in })) { StatusMenu(model: model) }
         Settings { SettingsView().environment(model).tint(Theme.accent) }
     }
 }
@@ -156,10 +187,11 @@ struct SettingsView: View {
             Section {
                 Toggle("Keep a snapshot of every backup", isOn: $snapshots)
             } footer: { Text("Snapshots share unchanged files with each other, so each one only takes the space of what changed. Requires an APFS disk.") }
+            ScheduleSettings()
             Section {
                 Toggle("Back up automatically when a device connects", isOn: $auto)
                 Picker("At most every", selection: $days) { Text("day").tag(1); Text("3 days").tag(3); Text("week").tag(7); Text("month").tag(30) }.disabled(!auto)
-            } footer: { Text("Works over cable and Wi-Fi while Satchel is open. iOS may ask for the passcode on the device.") }
+            } footer: { Text("Works over cable and Wi-Fi while Satchel is running, also from the menu bar. iOS asks for the passcode on the device.") }
         }
         .formStyle(.grouped).frame(width: 520).fixedSize(horizontal: false, vertical: true)
     }

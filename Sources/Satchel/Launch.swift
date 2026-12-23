@@ -23,6 +23,8 @@ import SatchelDevice
         places += BackupSection.allCases.map { ("backup-" + $0.rawValue, .backup(id, $0)) }
         places += ThreadTab.allCases.dropFirst().map { ("chat-" + $0.rawValue, .backup(id, .whatsapp)) }
         places += DeviceSection.allCases.map { ("device-" + $0.rawValue, .device(SampleDevice.ref.udid, $0)) }
+        // SATCHEL_ONLY=<text> keeps just the matching pictures.
+        if let only = ProcessInfo.processInfo.environment["SATCHEL_ONLY"] { places = places.filter { $0.0.contains(only) } }
         for (name, place) in places {
             // Leaving first makes the chat reopen on the wanted tab.
             if let tab = ThreadTab.allCases.first(where: { name == "chat-" + $0.rawValue }) { model.place = .library; startTab = tab; try? await Task.sleep(for: .milliseconds(150)) }
@@ -30,6 +32,14 @@ import SatchelDevice
             model.place = place
             try? await Task.sleep(for: .milliseconds(1100))
             shoot(folder, name)
+        }
+        if let s = model.sessions[id], let c = try? await offMain(.userInitiated, { try s.reader.check() }) {
+            model.remember(c, for: s.backup); model.place = .backup(id, .check); try? await Task.sleep(for: .milliseconds(700)); shoot(folder, "check-done")
+            model.place = .backup(id, .overview); try? await Task.sleep(for: .milliseconds(2000)); shoot(folder, "overview-checked")
+            // Opens at one message, as a click in the search results does.
+            if let chat = await s.chats(.messages).first(where: { $0.title == "Mara Lindqvist" }), let m = s.reader.messages(chat, book: await s.book()).dropFirst(2).first {
+                model.pendingMessage = (chat.id, m); model.place = .backup(id, .messages); try? await Task.sleep(for: .milliseconds(4000)); shoot(folder, "opened-at-message")
+            }
         }
         model.place = .library; hidePlayers = true; try? await Task.sleep(for: .milliseconds(150))
         model.place = .device(SampleDevice.ref.udid, .music); try? await Task.sleep(for: .milliseconds(1100))

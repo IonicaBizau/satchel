@@ -165,6 +165,7 @@ struct BackupControl: View {
     let latest: Backup?
     @Environment(AppModel.self) private var model
     @Local private var short: Int64?
+    @AppStorage("scheduleKind") private var schedule = BackupSchedule.Kind.off
     var body: some View {
         if let job = model.jobs[udid] {
             HStack(spacing: 14) {
@@ -187,6 +188,7 @@ struct BackupControl: View {
                     Button("Back Up Anyway") { model.backUp(udid, full: false) }
                 } message: { Text("The device holds up to \((short ?? 0).bytes) more than this disk has free. Apps and photos kept only in iCloud aren’t copied, so the real size is usually smaller. If it’s too big, iOS stops the backup before copying anything. An external disk is the safest choice.") }
                 Text(latest.map { "Last backed up \($0.date.formatted(.relative(presentation: .named)))" } ?? "Never backed up here").foregroundStyle(.secondary)
+                if schedule != .off, let n = BackupSchedule.current.next(after: .now) { Label(n.formatted(.dateTime.weekday(.abbreviated).hour().minute()), systemImage: "calendar.badge.clock").foregroundStyle(.secondary).help("Next scheduled backup") }
             }
         }
     }
