@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 brew=$(brew --prefix)
+version=${VERSION:-0.1.0}
 app=build/Satchel.app; c=$app/Contents
 swift build -c release --product Satchel 2>&1 | grep -E "error:|Compiling|Build" | tail -5
 [ -f Resources/AppIcon.icns ] || {
@@ -39,7 +40,7 @@ cat > $c/Info.plist <<'P'
 <key>CFBundleName</key><string>Satchel</string><key>CFBundleDisplayName</key><string>Satchel</string>
 <key>CFBundleIdentifier</key><string>app.satchel.mac</string><key>CFBundleExecutable</key><string>Satchel</string>
 <key>CFBundleIconFile</key><string>AppIcon</string><key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>APPVERSION</string><key>CFBundleVersion</key><string>APPVERSION</string>
 <key>LSMinimumSystemVersion</key><string>MINOS</string><key>NSHighResolutionCapable</key><true/>
 <key>NSCameraUsageDescription</key><string>Shows the screen of an iPhone or iPad connected by cable. macOS treats that picture as a camera.</string>
 <key>NSMicrophoneUsageDescription</key><string>Records the sound of the connected iPhone or iPad along with its screen.</string>
@@ -48,7 +49,13 @@ cat > $c/Info.plist <<'P'
 P
 # Homebrew builds its libraries for the current macOS, which sets the real minimum.
 minos=$(for f in $c/Frameworks/* $c/MacOS/*; do otool -l "$f" | awk '/minos/{print $2}'; done | sort -V | tail -1)
-sed -i '' "s/MINOS/$minos/" $c/Info.plist
+sed -i '' "s/MINOS/$minos/; s/APPVERSION/$version/g" $c/Info.plist
+# The bundled components keep their own licences.
+for f in libimobiledevice libimobiledevice-glue libplist libusbmuxd openssl@4; do
+  mkdir -p "$c/Resources/Licenses/$f"; cp "$brew/opt/$f"/{COPYING,COPYING.LESSER,LICENSE.txt} "$c/Resources/Licenses/$f/" 2>/dev/null || true
+  [ -n "$(ls "$c/Resources/Licenses/$f")" ] || { echo "no licence text for $f"; exit 1; }
+done
+cp LICENSE "$c/Resources/Licenses/Satchel.txt"
 codesign --force -s - $c/Frameworks/*.dylib $c/Helpers/* 2>/dev/null; codesign --force -s - "$app" 2>/dev/null
 codesign --verify --deep --strict "$app"
 ! otool -L $c/MacOS/* $c/Helpers/* $c/Frameworks/* | grep "^[[:space:]]*$brew" || { echo "a library still points outside the app"; exit 1; }
