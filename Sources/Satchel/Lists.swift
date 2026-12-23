@@ -11,7 +11,7 @@ struct ContactsView: View {
     @Local private var search = ""
     var body: some View {
         let all = contacts ?? []
-        let shown = search.isEmpty ? all : all.filter { c in c.name.localizedCaseInsensitiveContains(search) || (c.phones + c.emails).contains { $0.value.localizedCaseInsensitiveContains(search) } }
+        let shown = search.isEmpty ? all : all.filter { c in c.name.localizedStandardContains(search) || (c.phones + c.emails).contains { $0.value.localizedStandardContains(search) } }
         HSplitView {
             List(shown, selection: $selection) { c in
                 HStack(spacing: 10) {
@@ -61,7 +61,7 @@ struct CallsView: View {
     @Local private var search = ""
     @Local private var missedOnly = false
     var body: some View {
-        let shown = (calls ?? []).filter { (!missedOnly || $0.direction == .missed) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.address.contains(search)) }
+        let shown = (calls ?? []).filter { (!missedOnly || $0.direction == .missed) && (search.isEmpty || $0.name.localizedStandardContains(search) || $0.address.contains(search)) }
         Table(shown) {
             TableColumn("") { c in
                 Image(systemName: c.direction == .outgoing ? "phone.arrow.up.right" : c.direction == .missed ? "phone.down" : "phone.arrow.down.left").foregroundStyle(c.direction == .missed ? AnyShapeStyle(Theme.warning) : AnyShapeStyle(.secondary)).accessibilityLabel(c.direction.rawValue)
@@ -130,7 +130,7 @@ struct NotesView: View {
     @Local private var selection: Int64?
     @Local private var search = ""
     var body: some View {
-        let shown = (notes ?? []).filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.body.localizedCaseInsensitiveContains(search) }
+        let shown = (notes ?? []).filter { search.isEmpty || $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search) }
         HSplitView {
             List(shown, selection: $selection) { n in
                 VStack(alignment: .leading, spacing: 2) {
@@ -169,7 +169,7 @@ struct SafariView: View {
     @Local private var showMarks = false
     @Local private var search = ""
     @Local private var ready = false
-    private func hit(_ a: String, _ b: String) -> Bool { search.isEmpty || a.localizedCaseInsensitiveContains(search) || b.localizedCaseInsensitiveContains(search) }
+    private func hit(_ a: String, _ b: String) -> Bool { search.isEmpty || a.localizedStandardContains(search) || b.localizedStandardContains(search) }
     var body: some View {
         let v = visits.filter { hit($0.title, $0.url) }, m = marks.filter { hit($0.title, $0.url) }
         Group {
@@ -195,7 +195,7 @@ struct CalendarView: View {
     @Local private var events: [CalendarEvent]?
     @Local private var search = ""
     var body: some View {
-        let shown = (events ?? []).filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.location.localizedCaseInsensitiveContains(search) }
+        let shown = (events ?? []).filter { search.isEmpty || $0.title.localizedStandardContains(search) || $0.location.localizedStandardContains(search) }
         Table(shown) {
             TableColumn("Event") { Text($0.title).fontWeight(.medium) }
             TableColumn("Starts") { e in Text(e.allDay ? e.start.formatted(date: .abbreviated, time: .omitted) + ", all day" : e.start.short).foregroundStyle(.secondary) }.width(min: 150, ideal: 180)
@@ -217,7 +217,7 @@ struct BackupApps: View {
     private var targets: [DeviceRef] { model.refs.filter { model.infos[$0.udid] != nil && model.jobs[$0.udid] == nil } }
     @Local private var search = ""
     var body: some View {
-        let shown = (apps ?? []).filter { search.isEmpty || $0.id.localizedCaseInsensitiveContains(search) }
+        let shown = (apps ?? []).filter { search.isEmpty || $0.id.localizedStandardContains(search) }
         Table(shown) {
             TableColumn("App") { Text($0.name).fontWeight(.medium) }
             TableColumn("Identifier") { Text($0.id).foregroundStyle(.secondary).textSelection(.enabled) }

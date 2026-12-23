@@ -26,6 +26,7 @@ struct BackupDetail: View {
         case .whatsapp: ChatView(session: s, source: .whatsapp).id("whatsapp")
         case .business: ChatView(session: s, source: .business).id("business")
         case .search: SearchView(session: s)
+        case .check: CheckView(session: s)
         case .largest: LargestView(session: s)
         case .compare: CompareView(session: s)
         case .spyware: SpywareView(session: s)
@@ -102,6 +103,7 @@ struct BackupOverview: View {
                         Label(b.isEncrypted ? "Encrypted" : "Not encrypted", systemImage: b.isEncrypted ? "lock.fill" : "lock.open")
                         if b.isSnapshot { Label("Snapshot", systemImage: "clock.arrow.circlepath") }
                         if b.isSample { Label("Sample data", systemImage: "sparkles") }
+                        if let c = model.check(b) { Label(c.isGood ? "Checked" : c.summary, systemImage: c.isGood ? "checkmark.seal" : "exclamationmark.triangle").foregroundStyle(c.isGood ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.warning)) }
                         Text(model.sizes[b.id]?.bytes ?? "Measuring…").monospacedDigit()
                     }.foregroundStyle(.secondary)
                     HStack {
@@ -117,7 +119,7 @@ struct BackupOverview: View {
             }
             SectionTitle("Tools")
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
-                ForEach(BackupSection.tools) { s in Category(section: s, count: nil, note: ["Largest Files": "See what takes up space", "Compare": "See what changed", "Spyware Check": "Look for known traces"][s.rawValue]) { model.place = .backup(b.id, s) } }
+                ForEach(BackupSection.tools) { s in Category(section: s, count: nil, note: s == .check ? model.check(b)?.summary ?? "Is it complete and readable?" : ["Largest Files": "See what takes up space", "Compare": "See what changed", "Spyware Check": "Look for known traces"][s.rawValue]) { model.place = .backup(b.id, s) } }
             }
             SectionTitle("Details")
             Card {

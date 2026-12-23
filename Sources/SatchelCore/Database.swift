@@ -38,6 +38,14 @@ public final class Database: @unchecked Sendable {
         sqlite3_exec(handle, "PRAGMA trusted_schema=OFF; PRAGMA mmap_size=268435456", nil, nil, nil)
     }
 
+    /// Adds `folded(text)`, which drops case and accents. Only for our own queries, never for a backup's schema.
+    func addFolding() {
+        sqlite3_create_function_v2(handle, "folded", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_DIRECTONLY, nil, { context, _, values in
+            guard let p = values.flatMap({ sqlite3_value_text($0[0]) }) else { return sqlite3_result_null(context) }
+            sqlite3_result_text(context, MessageIndex.fold(String(cString: p)), -1, sqliteTransient)
+        }, nil, nil, nil)
+    }
+
     deinit { sqlite3_close_v2(handle) }
 
     public struct Row {

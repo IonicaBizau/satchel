@@ -15,19 +15,19 @@ enum DeviceSection: String, CaseIterable, Identifiable {
 enum BackupSection: String, CaseIterable, Identifiable {
     case overview = "Overview", search = "Search", photos = "Photos", messages = "Messages", whatsapp = "WhatsApp", business = "WhatsApp Business", contacts = "Contacts", calls = "Calls", voicemail = "Voicemail"
     case memos = "Voice Memos", notes = "Notes", safari = "Safari", calendar = "Calendar", apps = "Apps", files = "Files"
-    case largest = "Largest Files", compare = "Compare", spyware = "Spyware Check"
+    case largest = "Largest Files", compare = "Compare", check = "Check Backup", spyware = "Spyware Check"
     var id: String { rawValue }
-    static let data = allCases.filter { ![.overview, .search, .largest, .compare, .spyware].contains($0) }
-    static let tools: [BackupSection] = [.largest, .compare, .spyware]
+    static let data = allCases.filter { ![.overview, .search, .largest, .compare, .check, .spyware].contains($0) }
+    static let tools: [BackupSection] = [.check, .largest, .compare, .spyware]
     var symbol: String {
         switch self {
-        case .overview: "archivebox"; case .photos: "photo.on.rectangle"; case .messages: "message"; case .whatsapp: "bubble.left.and.bubble.right"; case .search: "magnifyingglass"; case .business: "storefront"; case .largest: "chart.bar.doc.horizontal"; case .compare: "arrow.left.arrow.right"; case .spyware: "checkmark.shield"; case .contacts: "person.crop.circle"
+        case .overview: "archivebox"; case .photos: "photo.on.rectangle"; case .messages: "message"; case .whatsapp: "bubble.left.and.bubble.right"; case .search: "magnifyingglass"; case .business: "storefront"; case .largest: "chart.bar.doc.horizontal"; case .check: "checkmark.seal"; case .compare: "arrow.left.arrow.right"; case .spyware: "checkmark.shield"; case .contacts: "person.crop.circle"
         case .calls: "phone"; case .voicemail: "recordingtape"; case .memos: "waveform"; case .notes: "note.text"; case .safari: "safari"; case .calendar: "calendar"; case .apps: "square.grid.2x2"; case .files: "folder"
         }
     }
     var color: Color {
         switch self {
-        case .search, .largest, .compare, .spyware, .overview, .files: Color(red: 0.36, green: 0.44, blue: 0.52); case .photos: Color(red: 0.80, green: 0.36, blue: 0.42); case .messages: Color(red: 0.20, green: 0.58, blue: 0.40)
+        case .search, .check, .largest, .compare, .spyware, .overview, .files: Color(red: 0.36, green: 0.44, blue: 0.52); case .photos: Color(red: 0.80, green: 0.36, blue: 0.42); case .messages: Color(red: 0.20, green: 0.58, blue: 0.40)
         case .whatsapp, .business: Color(red: 0.10, green: 0.50, blue: 0.46); case .contacts: Color(red: 0.62, green: 0.46, blue: 0.32); case .calls: Color(red: 0.26, green: 0.62, blue: 0.32)
         case .voicemail: Color(red: 0.44, green: 0.40, blue: 0.70); case .memos: Color(red: 0.76, green: 0.28, blue: 0.26); case .notes: Color(red: 0.82, green: 0.60, blue: 0.14)
         case .safari: Color(red: 0.18, green: 0.48, blue: 0.78); case .calendar: Color(red: 0.82, green: 0.42, blue: 0.20); case .apps: Color(red: 0.30, green: 0.40, blue: 0.72)
@@ -122,6 +122,9 @@ struct BackupJob {
     var photoIndex: [String: [PhotoItem]] = [:]
     /// Text to put into the search field of the section opened next.
     var pendingSearch = ""
+    /// Message the chat view should open at.
+    @ObservationIgnored var pendingMessage: (chat: String, message: Message)?
+    var checks: [String: BackupCheck] = Launch.isCapturing ? [:] : CheckStore.load()
     var sizes: [String: Int64] = [:]
     /// Home and lock screen pictures, kept on disk so backups show them when the device is away.
     var wallpapers: [String: NSImage] = [:]
@@ -251,6 +254,27 @@ struct BackupJob {
         Task { await refreshBackups() }
     }
 
+    /// The last check, unless the backup changed since.
+    func check(_ b: Backup) -> BackupCheck? { checks[b.id].flatMap { $0.backupDate == b.date ? $0 : nil } }
+    func remember(_ c: BackupCheck, for b: Backup) {
+        checks[b.id] = c
+        if !b.isSample && !Launch.isCapturing { CheckStore.save(checks.filter { FileManager.default.fileExists(atPath: $0.key) }) }
+    }
+
+    /// Checks a backup that was just made. Returns what to tell the user.
+    private func checkFresh(_ udid: String, _ folder: URL) async -> String {
+        guard let b = Backup(url: folder.appending(path: udid)) else { return "" }
+        let password = b.isEncrypted ? Keychain.password(udid) : nil
+        if b.isEncrypted && password == nil { return "It wasn’t checked, because the password isn’t saved in the keychain." }
+        do {
+            let c = try await offMain(.utility) { try BackupReader(b, password: password).check() }
+            remember(c, for: b)
+            if c.isGood { return "Checked: \(c.files.formatted()) files, complete and readable." }
+            error = "The backup was made, but the check says: \(c.summary.lowercased()). Open Check Backup for details."
+            return c.summary + "."
+        } catch { return "The check couldn’t run: \(error.localizedDescription)" }
+    }
+
     func snapshot(_ b: Backup) {
         let root = b.url.deletingLastPathComponent()
         Task {
@@ -266,6 +290,8 @@ struct BackupJob {
             if keep { do { try await offMain { try BackupLibrary.snapshot(udid: udid, in: folder) } } catch { self?.error = error.localizedDescription } }
             self?.sizes = [:]; self?.sessions = self?.sessions.filter { !$0.key.hasSuffix("/" + udid) } ?? [:]
             await self?.refreshBackups()
+            self?.jobs[udid]?.title = "Checking the backup"; self?.jobs[udid]?.percent = 0
+            return await self?.checkFresh(udid, folder) ?? ""
         }
     }
 
@@ -286,7 +312,7 @@ struct BackupJob {
         Task {
             do {
                 try await offMain { try AppRestore.prepare(app, from: reader, in: root) }
-                run("Restoring app data", udid, .restore(source: b.udid, password: password, settings: false, system: false, removeOthers: false, skipApps: true), root) {}
+                run("Restoring app data", udid, .restore(source: b.udid, password: password, settings: false, system: false, removeOthers: false, skipApps: true), root) { "" }
                 while jobs[udid] != nil { try await Task.sleep(for: .seconds(1)) }
             } catch { self.error = error.localizedDescription }
             try? FileManager.default.removeItem(at: root)
@@ -294,14 +320,14 @@ struct BackupJob {
     }
 
     func restore(_ b: Backup, to udid: String, password: String?, settings: Bool, system: Bool, removeOthers: Bool) {
-        run("Restoring", udid, .restore(source: b.url.lastPathComponent, password: password, settings: settings, system: system, removeOthers: removeOthers, skipApps: false), b.url.deletingLastPathComponent()) {}
+        run("Restoring", udid, .restore(source: b.url.lastPathComponent, password: password, settings: settings, system: system, removeOthers: removeOthers, skipApps: false), b.url.deletingLastPathComponent()) { "" }
     }
 
     func setEncryption(_ udid: String, _ job: BackupTool.Job) {
-        run("Changing encryption", udid, job, backupFolder) { [weak self] in await self?.reloadInfo(udid) }
+        run("Changing encryption", udid, job, backupFolder) { [weak self] in await self?.reloadInfo(udid); return "" }
     }
 
-    private func run(_ title: String, _ udid: String, _ job: BackupTool.Job, _ folder: URL, then: @escaping @MainActor () async -> Void) {
+    private func run(_ title: String, _ udid: String, _ job: BackupTool.Job, _ folder: URL, then: @escaping @MainActor () async -> String) {
         guard jobs[udid] == nil, let ref = refs.first(where: { $0.udid == udid }) else { return }
         guard ref != SampleDevice.ref else { error = "This is a sample device. Connect an iPhone or iPad to use this."; return }
         let tool = BackupTool()
@@ -320,8 +346,8 @@ struct BackupJob {
                         }
                     }
                 } }
-                await then()
-                Notice.post("\(title) finished", self.infos[udid]?.name ?? "")
+                let note = await then()
+                Notice.post("\(title) finished", [self.infos[udid]?.name ?? "", note].filter { !$0.isEmpty }.joined(separator: ". "))
             } catch is CancellationError {} catch { self.error = error.localizedDescription; Notice.post("\(title) stopped", error.localizedDescription) }
             jobs[udid] = nil
             ProcessInfo.processInfo.endActivity(awake)

@@ -125,7 +125,7 @@ struct LibrarySongs: View {
     @Local private var selection: Set<Int64> = []
     var body: some View {
         Loading(id: "music") { try device.songs() } content: { songs in
-            let shown = search.isEmpty ? songs : songs.filter { ($0.title + " " + $0.artist + " " + $0.album).localizedCaseInsensitiveContains(search) }
+            let shown = search.isEmpty ? songs : songs.filter { ($0.title + " " + $0.artist + " " + $0.album).localizedStandardContains(search) }
             Table(shown, selection: $selection) {
                 TableColumn("Title") { Text($0.title).fontWeight(.medium) }
                 TableColumn("Artist") { Text($0.artist).foregroundStyle(.secondary) }

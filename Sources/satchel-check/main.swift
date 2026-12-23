@@ -125,6 +125,21 @@ let groups: [(String, () throws -> Void)] = [
         let password = "correct horse"
         for secret in [nil, password] {
             let backup = Backup(url: try SampleBackup.create(in: tmp, password: secret))!, r = try BackupReader(backup, password: secret)
+            let whole = try r.check()
+            check(whole.isGood && whole.databases >= 5 && whole.files > 50, "sound backup passes: \(whole.databases) databases, \(whole.problems)")
+            do {
+                let b = Backup(url: try SampleBackup.create(in: tmp.appending(path: "broken-\(secret ?? "plain")"), password: secret))!, x = try BackupReader(b, password: secret)
+                func at(_ f: BackupFile) -> URL { b.url.appending(path: String(f.id.prefix(2))).appending(path: f.id) }
+                let gone = try x.largest(2)[0], cut = try x.largest(2)[1], sms = x.file(domain: "HomeDomain", path: "Library/SMS/sms.db")!
+                try FileManager.default.removeItem(at: at(gone))
+                try Data(contentsOf: at(cut)).prefix(Int(cut.size) - 40).write(to: at(cut))
+                // Same length, ruined contents.
+                try Data(repeating: 0x5A, count: Data(contentsOf: at(sms)).count).write(to: at(sms))
+                let c = try BackupReader(b, password: secret).check()
+                check(Set(c.problems.map { $0.kind.rawValue + $0.path }) == ["Missing" + gone.path, "Incomplete" + cut.path, "Unreadable" + sms.path], "damage found: \(c.problems)")
+                try PropertyListSerialization.data(fromPropertyList: ["SnapshotState": "uploading"], format: .binary, options: 0).write(to: b.url.appending(path: "Status.plist"))
+                check(try !BackupReader(b, password: secret).check().isFinished, "interrupted backup noticed")
+            }
             check(try r.largest(3).map(\.size) == r.largest(500).prefix(3).map(\.size) && r.largest(1)[0].size == 910_000, "largest files")
             // Single app: only its files survive, and the result opens with the same password.
             let part = try AppRestore.prepare("com.example.sketchpad", from: r, in: tmp.appending(path: "part"))
@@ -152,6 +167,13 @@ let groups: [(String, () throws -> Void)] = [
             try FileManager.default.removeItem(at: folder)
         }
         check(!Indicators.host("notevil.test", matches: "evil.test") && Indicators.host("a.evil.test", matches: "evil.test"), "domains match on label borders")
+    }),
+    ("search", {
+        let r = try BackupReader(Backup(url: try SampleBackup.create(in: tmp))!)
+        let all = try r.manifest.rows("SELECT relativePath FROM Files WHERE flags = 1") { $0.text(0) }
+        check(r.search("SMS.db").count >= 1 && r.search("sms.db").map(\.id) == r.search("ŠMS.dB").map(\.id), "file search ignores case and accents")
+        check(r.search("%").count == all.filter { $0.contains("%") }.count, "percent sign is taken literally")
+        check(try r.manifest.rows("SELECT folded('S\u{102}RB\u{102}TORI \u{219}i')") { $0.text(0) } == ["sarbatori si"], "folding")
     }),
     ("media", {
         let wav = tmp.appending(path: "tone.wav"), m4r = tmp.appending(path: "tone.m4r"), heic = tmp.appending(path: "a.heic"), jpg = tmp.appending(path: "a.jpg")

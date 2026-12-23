@@ -280,7 +280,7 @@ struct DeviceApps: View {
     var body: some View {
         Group {
             if let apps {
-                Table(apps.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }.sorted(using: order), selection: $selection, sortOrder: $order) {
+                Table(apps.filter { search.isEmpty || $0.name.localizedStandardContains(search) }.sorted(using: order), selection: $selection, sortOrder: $order) {
                     TableColumn("Name", value: \.name) { a in HStack(spacing: 10) { AppIcon(app: a, device: device); Text(a.name).fontWeight(.medium) }.padding(.vertical, 3) }
                     TableColumn("Version", value: \.version).width(90)
                     TableColumn("App", value: \.appBytes) { Text($0.appBytes > 0 ? $0.appBytes.bytes : "…").monospacedDigit() }.width(90)
@@ -372,7 +372,7 @@ struct ConsoleView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(filter.isEmpty ? lines : lines.filter { $0.text.localizedCaseInsensitiveContains(filter) }) { l in
+                ForEach(filter.isEmpty ? lines : lines.filter { $0.text.localizedStandardContains(filter) }) { l in
                     Text(l.text).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
                         .foregroundStyle(l.text.contains("<Error>") || l.text.contains("<Critical>") ? AnyShapeStyle(Theme.warning) : AnyShapeStyle(.primary)).frame(maxWidth: .infinity, alignment: .leading)
                 }

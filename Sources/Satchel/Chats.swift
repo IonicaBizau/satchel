@@ -14,6 +14,7 @@ struct ChatView: View {
     @Local private var hits: [(Conversation, Message)] = []
     @Local private var searching = false
     @Local private var focus: Message?
+    @Local private var focusChat: String?
     @Local private var showArchived = false
 
     var body: some View {
@@ -37,8 +38,10 @@ struct ChatView: View {
             }.disabled(chats?.isEmpty != false)
         }
         .prefilled($search)
-        .task { let c = await session.chats(source); chats = c; if selection == nil { selection = c.first?.id } }
-        .onChange(of: selection) { if let f = focus, !hits.contains(where: { $0.0.id == selection && $0.1.id == f.id }) { focus = nil } }
+        .task { let c = await session.chats(source); 
+            if let p = model.pendingMessage, let chat = c.first(where: { $0.id == p.chat }) { model.pendingMessage = nil; showArchived = chat.isArchived; focus = p.message; focusChat = chat.id; selection = chat.id }
+            chats = c; if selection == nil { selection = c.first?.id } }
+        .onChange(of: selection) { if focus != nil, selection != focusChat { focus = nil } }
         .task(id: search) {
             guard search.count > 1 else { hits = []; searching = false; return }
             searching = true
@@ -54,14 +57,14 @@ struct ChatView: View {
         if let chats {
             List(selection: $selection) {
                 if search.count > 1 {
-                    let names = chats.filter { $0.title.localizedCaseInsensitiveContains(search) }
+                    let names = chats.filter { $0.title.localizedStandardContains(search) }
                     if !names.isEmpty { Section("Conversations") { ForEach(names) { ChatRow(chat: $0, session: session).tag($0.id) } } }
                     Section(searching ? "Searching…" : "\(hits.count) messages") {
                         ForEach(hits, id: \.1.id) { c, m in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack { Text(c.title).fontWeight(.medium).lineLimit(1); Spacer(); Text(m.date.listStamp).font(.caption).foregroundStyle(.secondary) }
                                 Text(m.text).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                            }.padding(.vertical, 3).contentShape(.rect).onTapGesture { focus = m; selection = c.id }
+                            }.padding(.vertical, 3).contentShape(.rect).onTapGesture { focus = m; focusChat = c.id; selection = c.id }
                         }
                     }
                 } else {

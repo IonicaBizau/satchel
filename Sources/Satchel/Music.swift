@@ -47,12 +47,9 @@ struct MusicView: View {
         ContentUnavailableView {
             Label("Install a player app first", systemImage: "music.note.list")
         } description: {
-            Text("iOS doesn’t let other apps add songs to Apple Music, but a player app such as VLC or foobar2000 takes them directly. Both are free. Install one on the device, then refresh.")
+            Text("iOS doesn’t let other apps add songs to Apple Music, but some player apps take them directly. VLC is free and is listed as supporting it. Install it on the device, then refresh. Other players appear here too if they accept files.")
         } actions: {
-            HStack {
-                Link("VLC on the App Store", destination: URL(string: "https://apps.apple.com/app/id650377962")!)
-                Link("foobar2000 on the App Store", destination: URL(string: "https://apps.apple.com/app/id1072807669")!)
-            }.buttonStyle(.bordered)
+            Link("VLC on the App Store", destination: URL(string: "https://apps.apple.com/app/id650377962")!).buttonStyle(.bordered)
         }
     }
 

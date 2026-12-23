@@ -24,7 +24,7 @@ struct BackupStorage: View {
 
 /// One search over everything in a backup.
 struct SearchView: View {
-    struct Hit: Identifiable { let id = UUID(); let title, detail: String; let date: Date? }
+    struct Hit: Identifiable { let id = UUID(); let title, detail: String; let date: Date?; var message: (chat: String, message: Message)? }
     struct Group: Identifiable { let section: BackupSection; let hits: [Hit]; let total: Int; var id: String { section.rawValue } }
     let session: BackupSession
     @Environment(AppModel.self) private var model
@@ -50,7 +50,7 @@ struct SearchView: View {
                     Card(padding: 0) {
                         VStack(spacing: 0) {
                             ForEach(g.hits) { h in
-                                Button { go(g.section) } label: {
+                                Button { if let m = h.message { model.pendingMessage = m; model.pendingSearch = ""; model.place = .backup(session.backup.id, g.section) } else { go(g.section) } } label: {
                                     HStack(spacing: 12) {
                                         Tile(symbol: g.section.symbol, color: g.section.color, size: 26)
                                         VStack(alignment: .leading, spacing: 1) { Text(h.title).fontWeight(.medium).lineLimit(1); if !h.detail.isEmpty { Text(h.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1) } }
@@ -86,14 +86,14 @@ struct SearchView: View {
             guard !hits.isEmpty, !Task.isCancelled else { return }
             out.append(Group(section: s, hits: Array(hits.prefix(5)), total: hits.count)); groups = out
         }
-        func has(_ s: String...) -> Bool { s.contains { $0.localizedCaseInsensitiveContains(q) } }
+        func has(_ s: String...) -> Bool { s.contains { $0.localizedStandardContains(q) } }
         groups = []
         let book = await session.book(), r = session.reader
         add(.contacts, book.contacts.filter { c in has(c.name, c.organization) || (c.phones + c.emails).contains { has($0.value) } }.map { Hit(title: $0.name, detail: $0.phones.first?.value ?? $0.emails.first?.value ?? "", date: nil) })
         for (source, section) in [(Chat.messages, BackupSection.messages), (.whatsapp, .whatsapp), (.business, .business)] {
             let chats = await session.chats(source)
             let found = (try? await offMain { r.searchMessages(q, in: chats, book: book) }) ?? []
-            add(section, found.map { Hit(title: $0.0.title, detail: $0.1.text, date: $0.1.date) })
+            add(section, found.map { Hit(title: $0.0.title, detail: $0.1.text, date: $0.1.date, message: ($0.0.id, $0.1)) })
             if Task.isCancelled { return }
         }
         add(.notes, await session.notes().filter { has($0.title, $0.body) }.map { Hit(title: $0.title, detail: $0.folder, date: $0.modified) })

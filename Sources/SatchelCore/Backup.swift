@@ -134,6 +134,7 @@ public final class BackupReader: @unchecked Sendable {
                 manifest = try Database(readOnly: source)
                 keybag = nil
             }
+            manifest.addFolding()
             guard manifest.hasTable("Files") else { throw BackupCryptoError.damaged("file index") }
         } catch {
             try? FileManager.default.removeItem(at: work)
@@ -204,8 +205,9 @@ public final class BackupReader: @unchecked Sendable {
     }
 
     public func search(_ text: String, limit: Int = 500) -> [BackupFile] {
-        let escaped = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
-        return (try? manifest.rows(Self.select + " WHERE flags = 1 AND relativePath LIKE ? ESCAPE '\\' LIMIT ?", ["%\(escaped)%", limit], Self.file)) ?? []
+        // Ignores accents like the other searches. Plain names, nearly all of them, skip the slower folding.
+        let escaped = MessageIndex.fold(text).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+        return (try? manifest.rows(Self.select + " WHERE flags = 1 AND CASE WHEN relativePath GLOB '*[^ -~]*' THEN folded(relativePath) ELSE relativePath END LIKE ? ESCAPE '\\' LIMIT ?", ["%\(escaped)%", limit], Self.file)) ?? []
     }
 
     /// Every file, for whole-backup analysis.
